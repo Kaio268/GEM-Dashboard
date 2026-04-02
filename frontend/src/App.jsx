@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import gemLogo from "./assets/gem-logo.png";
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
   buildDashboardQuery,
   buildTableRows,
   DATE_RANGE_OPTIONS,
+  decorateTrendRows,
   formatDateTime,
   formatNumber,
   formatPercentChange,
@@ -40,6 +56,224 @@ const TABLE_COLUMNS = [
   { key: "facebookFollowers", label: "Facebook Followers", group: "facebook", platformId: "facebook" },
   { key: "facebookFollowing", label: "Facebook Following", group: "facebook", platformId: "facebook" },
 ];
+
+const CHART_BRAND_COLORS = {
+  website: "#1A5C38",
+  facebook: "#1877F2",
+  instagram: "#C13584",
+  instagramSecondary: "#833AB4",
+  linkedin: "#A6CAEC",
+  x: "#0B2341",
+  highlight: "#AEEA00",
+  websiteSecondary: "#3B7D23",
+};
+
+const PLATFORM_TRAFFIC_SERIES = [
+  {
+    id: "website",
+    payloadId: "ga4",
+    label: "Website PV",
+    chartLabel: "Website",
+    dataKey: "websitePageViews",
+    color: CHART_BRAND_COLORS.website,
+    title: "Website Traffic Over Time",
+  },
+  {
+    id: "linkedin",
+    payloadId: "linkedin",
+    label: "LinkedIn Visits",
+    chartLabel: "LinkedIn",
+    dataKey: "linkedinVisits",
+    color: "#A6CAEC",
+    title: "LinkedIn Traffic Over Time",
+  },
+  {
+    id: "instagram",
+    payloadId: "instagram",
+    label: "Instagram Reach",
+    chartLabel: "Instagram",
+    dataKey: "instagramVisits",
+    color: CHART_BRAND_COLORS.instagram,
+    title: "Instagram Reach Over Time",
+  },
+  {
+    id: "facebook",
+    payloadId: "facebook",
+    label: "Facebook Visits",
+    chartLabel: "Facebook",
+    dataKey: "facebookVisits",
+    color: CHART_BRAND_COLORS.facebook,
+    title: "Facebook Traffic Over Time",
+  },
+  {
+    id: "x",
+    payloadId: "x",
+    label: "X Visits",
+    chartLabel: "X",
+    dataKey: "xVisits",
+    color: "#0B2341",
+    title: "X Traffic Over Time",
+  },
+];
+
+const SOCIAL_ENGAGEMENT_SERIES = [
+  {
+    id: "linkedin",
+    label: "LinkedIn",
+    visitsKey: "linkedinVisits",
+    engagementsKey: "linkedinEngagements",
+    color: "#A6CAEC",
+  },
+  {
+    id: "instagram",
+    label: "Instagram",
+    visitsKey: "instagramVisits",
+    engagementsKey: "instagramEngagements",
+    color: CHART_BRAND_COLORS.instagram,
+  },
+  {
+    id: "facebook",
+    label: "Facebook",
+    visitsKey: "facebookVisits",
+    engagementsKey: "facebookEngagements",
+    color: CHART_BRAND_COLORS.facebook,
+  },
+  {
+    id: "x",
+    label: "X",
+    visitsKey: "xVisits",
+    engagementsKey: "xEngagements",
+    color: "#0B2341",
+  },
+];
+
+const CHART_TOOLTIP_STYLE = {
+  backgroundColor: "rgba(11, 35, 65, 0.96)",
+  border: "1px solid rgba(174, 234, 0, 0.28)",
+  borderRadius: "16px",
+  color: "#ffffff",
+  boxShadow: "0 18px 36px rgba(11, 35, 65, 0.26)",
+};
+
+function formatCompactNumber(value) {
+  if (value === null || value === undefined) {
+    return "--";
+  }
+
+  return new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
+
+function formatRate(value) {
+  if (value === null || value === undefined) {
+    return "--";
+  }
+
+  return `${value.toFixed(1)}%`;
+}
+
+function getVisibleTrafficSeries(platformFilter) {
+  if (platformFilter === "all") {
+    return PLATFORM_TRAFFIC_SERIES;
+  }
+
+  return PLATFORM_TRAFFIC_SERIES.filter((series) => series.id === platformFilter);
+}
+
+function getTrafficTrendConfig(platformFilter) {
+  if (platformFilter === "all") {
+    return {
+      dataKey: "totalTraffic",
+      label: "Total Traffic",
+      color: CHART_BRAND_COLORS.highlight,
+      title: "Total Traffic Over Time",
+      description: "Traffic across all connected channels for the selected reporting view.",
+    };
+  }
+
+  const series = PLATFORM_TRAFFIC_SERIES.find((entry) => entry.id === platformFilter) || PLATFORM_TRAFFIC_SERIES[0];
+
+  return {
+    dataKey: series.dataKey,
+    label: series.label,
+    color: series.color,
+    title: series.title,
+    description: `${series.chartLabel} traffic trend for the selected reporting view.`,
+  };
+}
+
+function buildTrafficTrendData(rows, platformFilter) {
+  const config = getTrafficTrendConfig(platformFilter);
+
+  return rows.map((row) => ({
+    ...row,
+    chartValue: row[config.dataKey] || 0,
+  }));
+}
+
+function buildTrafficBreakdownData(platforms, platformFilter) {
+  const platformLookup = new Map((platforms || []).map((platform) => [platform.id, platform]));
+  const rows = PLATFORM_TRAFFIC_SERIES.map((series) => {
+    const platform = platformLookup.get(series.payloadId);
+    const value = platform?.windowTraffic || 0;
+
+    return {
+      id: series.id,
+      name: series.chartLabel,
+      value,
+      color: series.color,
+      dimmed: platformFilter !== "all" && platformFilter !== series.id,
+    };
+  }).filter((row) => row.value > 0 || platformFilter === row.id);
+
+  const total = rows.reduce((sum, row) => sum + row.value, 0);
+
+  return rows.map((row) => ({
+    ...row,
+    share: total > 0 ? (row.value / total) * 100 : 0,
+  }));
+}
+
+function buildEngagementRateData(rows, platformFilter) {
+  const visiblePlatforms =
+    platformFilter === "all"
+      ? SOCIAL_ENGAGEMENT_SERIES
+      : SOCIAL_ENGAGEMENT_SERIES.filter((series) => series.id === platformFilter);
+
+  return visiblePlatforms
+    .map((series) => {
+      const visits = rows.reduce((sum, row) => sum + (row[series.visitsKey] || 0), 0);
+      const engagements = rows.reduce((sum, row) => sum + (row[series.engagementsKey] || 0), 0);
+
+      return {
+        id: series.id,
+        name: series.label,
+        engagementRate: visits > 0 ? (engagements / visits) * 100 : null,
+        visits,
+        engagements,
+        color: series.color,
+      };
+    })
+    .filter((row) => row.engagementRate !== null);
+}
+
+function ChartCard({ title, description, children, wide = false }) {
+  return (
+    <article className={`chart-card${wide ? " chart-card--wide" : ""}`}>
+      <div className="chart-card__header">
+        <h3>{title}</h3>
+        <p>{description}</p>
+      </div>
+      <div className="chart-card__body">{children}</div>
+    </article>
+  );
+}
+
+function ChartEmptyState({ message }) {
+  return <div className="chart-card__empty">{message}</div>;
+}
 
 function EmptyState({ title, description }) {
   return (
@@ -206,6 +440,16 @@ function fetchDashboard(filters, interval) {
   });
 }
 
+function fetchAllTimePlatforms() {
+  return fetch("/api/dashboard/platforms?interval=week&allTime=1").then(async (response) => {
+    if (!response.ok) {
+      throw new Error("We couldn't load the all-time traffic mix right now.");
+    }
+
+    return response.json();
+  });
+}
+
 function isAudienceColumn(columnKey) {
   return columnKey.endsWith("Followers") || columnKey.endsWith("Following");
 }
@@ -273,6 +517,7 @@ export default function App() {
     customEnd: getTodayDateString(),
   });
   const [dashboards, setDashboards] = useState({});
+  const [allTimePlatforms, setAllTimePlatforms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [refreshState, setRefreshState] = useState("idle");
@@ -305,11 +550,25 @@ export default function App() {
     setError(null);
 
     const intervals = ["week", "month", "year"];
-    const results = await Promise.allSettled(intervals.map((interval) => fetchDashboard(filters, interval)));
+    const results = await Promise.allSettled([
+      ...intervals.map((interval) => fetchDashboard(filters, interval)),
+      fetchAllTimePlatforms(),
+    ]);
     const nextDashboards = {};
     const nextWarnings = [];
 
     results.forEach((result, index) => {
+      if (index === intervals.length) {
+        if (result.status === "fulfilled") {
+          setAllTimePlatforms(result.value.platforms || []);
+        } else {
+          setAllTimePlatforms([]);
+          nextWarnings.push(result.reason?.message || "We couldn't load the all-time traffic mix right now.");
+        }
+
+        return;
+      }
+
       const interval = intervals[index];
 
       if (result.status === "fulfilled") {
@@ -321,6 +580,7 @@ export default function App() {
 
     if (!Object.keys(nextDashboards).length) {
       setDashboards({});
+      setAllTimePlatforms([]);
       setWarnings(nextWarnings);
       setError("We couldn't load the dashboard for this selection.");
       setLoading(false);
@@ -411,6 +671,17 @@ export default function App() {
   const tableRows = buildTableRows(dashboards, filters.granularity, filters.dateRange);
   const visibleTableGroups = getVisibleTableGroups(filters.platform);
   const visibleColumns = TABLE_COLUMNS.filter((column) => visibleTableGroups.includes(column.group));
+  const trendRows = decorateTrendRows(activePayload?.timeseries || [], filters.granularity, activePayload?.meta);
+  const trafficTrendConfig = getTrafficTrendConfig(filters.platform);
+  const trafficTrendData = buildTrafficTrendData(trendRows, filters.platform);
+  const trafficChartSeries = getVisibleTrafficSeries(filters.platform);
+  const trafficBreakdownData = buildTrafficBreakdownData(
+    allTimePlatforms.length ? allTimePlatforms : activePayload?.platforms || [],
+    filters.platform,
+  );
+  const engagementRateData = buildEngagementRateData(trendRows, filters.platform);
+  const canShowInstagramChart = filters.platform === "all" || filters.platform === "instagram";
+  const canShowWebsiteChart = filters.platform === "all" || filters.platform === "website";
   const lastUpdated = formatDateTime(status.lastSuccessfulSync);
   const detailStartDate =
     filters.dateRange === "custom" ? filters.customStart : activePayload?.meta?.startDate || filters.customStart;
@@ -478,6 +749,290 @@ export default function App() {
         {warnings.length > 0 && (
           <div className="inline-message inline-message--warning">{warnings.join(" ")}</div>
         )}
+
+        <section className="charts-panel" aria-label="Performance charts">
+          <div className="section-header">
+            <div>
+              <h2>Performance Charts</h2>
+              <p>Visual trends for {rangeLabel.toLowerCase()} with the current platform focus applied.</p>
+            </div>
+            <div className="section-header__meta">
+              <span>View By</span>
+              <strong>{GRANULARITY_OPTIONS.find((option) => option.id === filters.granularity)?.label || "Weekly"}</strong>
+            </div>
+          </div>
+
+          <ChartCard
+            wide
+            title={trafficTrendConfig.title}
+            description={`${trafficTrendConfig.description} ${rangeLabel}.`}
+          >
+            {trafficTrendData.length ? (
+              <ResponsiveContainer width="100%" height={320}>
+                <LineChart data={trafficTrendData} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
+                  <XAxis
+                    dataKey="axisLabel"
+                    tickLine={false}
+                    axisLine={false}
+                    minTickGap={28}
+                    stroke="#4F6279"
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    width={72}
+                    stroke="#4F6279"
+                    tickFormatter={formatCompactNumber}
+                  />
+                  <Tooltip
+                    contentStyle={CHART_TOOLTIP_STYLE}
+                    cursor={{ stroke: "#AEEA00", strokeOpacity: 0.25 }}
+                    formatter={(value) => [formatNumber(value), trafficTrendConfig.label]}
+                    labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="chartValue"
+                    name={trafficTrendConfig.label}
+                    stroke={trafficTrendConfig.color}
+                    strokeWidth={3}
+                    dot={false}
+                    activeDot={{ r: 5, fill: trafficTrendConfig.color, stroke: "#ffffff", strokeWidth: 2 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            ) : (
+              <ChartEmptyState message="No traffic trend is available for this selection yet." />
+            )}
+          </ChartCard>
+
+          <div className="chart-grid">
+            <ChartCard
+              title="Traffic by Platform"
+              description={`Traffic mix across ${rangeLabel.toLowerCase()} in the current ${getIntervalLabel(filters.granularity)} view.`}
+            >
+              {trendRows.length ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <BarChart data={trendRows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
+                    <XAxis
+                      dataKey="axisLabel"
+                      tickLine={false}
+                      axisLine={false}
+                      minTickGap={24}
+                      stroke="#4F6279"
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      width={68}
+                      stroke="#4F6279"
+                      tickFormatter={formatCompactNumber}
+                    />
+                    <Tooltip
+                      contentStyle={CHART_TOOLTIP_STYLE}
+                      formatter={(value, name) => [formatNumber(value), name]}
+                      labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
+                    />
+                    <Legend verticalAlign="top" height={36} />
+                    {trafficChartSeries.map((series) => (
+                      <Bar
+                        key={series.id}
+                        dataKey={series.dataKey}
+                        name={series.label}
+                        stackId="traffic"
+                        fill={series.color}
+                        radius={[6, 6, 0, 0]}
+                      />
+                    ))}
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <ChartEmptyState message="No platform traffic trend is available for this selection yet." />
+              )}
+            </ChartCard>
+
+            <ChartCard
+              title="Traffic Source Breakdown"
+              description="All-time share of traffic by platform."
+            >
+              {trafficBreakdownData.length ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <PieChart>
+                    <Pie
+                      data={trafficBreakdownData}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={68}
+                      outerRadius={108}
+                      paddingAngle={2}
+                    >
+                      {trafficBreakdownData.map((entry) => (
+                        <Cell
+                          key={entry.id}
+                          fill={entry.color}
+                          fillOpacity={entry.dimmed ? 0.35 : 1}
+                          stroke="#ffffff"
+                          strokeWidth={2}
+                        />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={CHART_TOOLTIP_STYLE}
+                      formatter={(value, name, item) => [
+                        `${formatNumber(value)} (${formatRate(item?.payload?.share)})`,
+                        name,
+                      ]}
+                    />
+                    <Legend verticalAlign="bottom" />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <ChartEmptyState message="No all-time traffic breakdown is available yet." />
+              )}
+            </ChartCard>
+
+            <ChartCard
+              title="Engagement Rate by Platform"
+              description="Engagements divided by visits for channels with engagement data."
+            >
+              {engagementRateData.length ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <BarChart data={engagementRateData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
+                    <XAxis dataKey="name" tickLine={false} axisLine={false} stroke="#4F6279" />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      width={56}
+                      stroke="#4F6279"
+                      tickFormatter={(value) => formatRate(value)}
+                    />
+                    <Tooltip
+                      contentStyle={CHART_TOOLTIP_STYLE}
+                      formatter={(value) => [formatRate(value), "Engagement Rate"]}
+                      labelFormatter={(value) => value}
+                    />
+                    <Bar dataKey="engagementRate" name="Engagement Rate" radius={[8, 8, 0, 0]}>
+                      {engagementRateData.map((entry) => (
+                        <Cell key={entry.id} fill={entry.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              ) : (
+                <ChartEmptyState message="Engagement rate is available for social channels with visits and engagement data." />
+              )}
+            </ChartCard>
+
+            <ChartCard
+              title="Instagram Reach vs Engagements"
+              description={`Instagram performance trend for ${rangeLabel.toLowerCase()}.`}
+            >
+              {canShowInstagramChart && trendRows.length ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <LineChart data={trendRows} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
+                    <XAxis
+                      dataKey="axisLabel"
+                      tickLine={false}
+                      axisLine={false}
+                      minTickGap={24}
+                      stroke="#4F6279"
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      width={68}
+                      stroke="#4F6279"
+                      tickFormatter={formatCompactNumber}
+                    />
+                    <Tooltip
+                      contentStyle={CHART_TOOLTIP_STYLE}
+                      formatter={(value, name) => [formatNumber(value), name]}
+                      labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
+                    />
+                    <Legend verticalAlign="top" height={36} />
+                    <Line
+                      type="monotone"
+                      dataKey="instagramVisits"
+                      name="Instagram Reach"
+                      stroke={CHART_BRAND_COLORS.instagram}
+                      strokeWidth={3}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="instagramEngagements"
+                      name="Instagram Engagements"
+                      stroke={CHART_BRAND_COLORS.instagramSecondary}
+                      strokeWidth={3}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              ) : (
+                <ChartEmptyState message="Choose All Platforms or Instagram to view this chart." />
+              )}
+            </ChartCard>
+
+            <ChartCard
+              title="Website PV vs Users"
+              description={`Website traffic and users for ${rangeLabel.toLowerCase()}.`}
+            >
+              {canShowWebsiteChart && trendRows.length ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <LineChart data={trendRows} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
+                    <XAxis
+                      dataKey="axisLabel"
+                      tickLine={false}
+                      axisLine={false}
+                      minTickGap={24}
+                      stroke="#4F6279"
+                    />
+                    <YAxis
+                      tickLine={false}
+                      axisLine={false}
+                      width={68}
+                      stroke="#4F6279"
+                      tickFormatter={formatCompactNumber}
+                    />
+                    <Tooltip
+                      contentStyle={CHART_TOOLTIP_STYLE}
+                      formatter={(value, name) => [formatNumber(value), name]}
+                      labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
+                    />
+                    <Legend verticalAlign="top" height={36} />
+                    <Line
+                      type="monotone"
+                      dataKey="websitePageViews"
+                      name="Website PV"
+                      stroke={CHART_BRAND_COLORS.website}
+                      strokeWidth={3}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="websiteUsers"
+                      name="Website Users"
+                      stroke={CHART_BRAND_COLORS.websiteSecondary}
+                      strokeWidth={3}
+                      dot={false}
+                      activeDot={{ r: 4 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              ) : (
+                <ChartEmptyState message="Choose All Platforms or Website to view this chart." />
+              )}
+            </ChartCard>
+          </div>
+        </section>
 
         <section className="report-panel" aria-label="Main reporting table">
           <div className="section-header">

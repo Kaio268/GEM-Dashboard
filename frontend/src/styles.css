@@ -78,6 +78,7 @@ select {
 .page-header,
 .summary-strip,
 .toolbar,
+.charts-panel,
 .report-panel,
 .detail-panel {
   position: relative;
@@ -89,6 +90,7 @@ select {
 }
 
 .page-header,
+.charts-panel,
 .report-panel,
 .detail-panel {
   border-radius: 24px;
@@ -247,6 +249,7 @@ select {
 }
 
 .toolbar::before,
+.charts-panel::before,
 .report-panel::before,
 .detail-panel::before {
   content: "";
@@ -566,6 +569,85 @@ select {
   opacity: 0.7;
 }
 
+.charts-panel {
+  display: grid;
+  gap: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(166, 202, 236, 0.14) 100%);
+}
+
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.chart-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(0, 96, 168, 0.14);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(238, 246, 250, 0.92) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.64);
+}
+
+.chart-card--wide {
+  width: 100%;
+}
+
+.chart-card__header {
+  display: grid;
+  gap: 4px;
+}
+
+.chart-card__header h3 {
+  margin: 0;
+  font-size: 1.04rem;
+  line-height: 1.2;
+}
+
+.chart-card__header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.chart-card__body {
+  min-width: 0;
+}
+
+.chart-card__empty {
+  min-height: 300px;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  text-align: center;
+  border: 1px dashed rgba(0, 96, 168, 0.18);
+  border-radius: 16px;
+  color: var(--muted);
+  background: linear-gradient(180deg, rgba(166, 202, 236, 0.12) 0%, rgba(221, 243, 213, 0.26) 100%);
+}
+
+.recharts-default-tooltip {
+  border-radius: 16px;
+}
+
+.recharts-text,
+.recharts-legend-item-text {
+  font-family: Calibri, "Segoe UI", sans-serif;
+}
+
+.recharts-cartesian-axis-tick-value,
+.recharts-legend-item-text {
+  fill: #4f6279;
+}
+
+.recharts-polar-angle-axis-tick-value,
+.recharts-pie-label-text {
+  fill: #0b2341;
+}
+
 .detail-panel {
   display: grid;
   gap: 14px;
@@ -626,6 +708,7 @@ select {
   }
 
   .page-header,
+  .charts-panel,
   .report-panel,
   .detail-panel {
     padding: 16px;
@@ -661,6 +744,11 @@ select {
   .detail-grid {
     grid-template-columns: 1fr;
   }
+
+  .chart-grid {
+    grid-template-columns: 1fr;
+  }
+
   .table-wrap {
     height: min(72vh, 720px);
   }
