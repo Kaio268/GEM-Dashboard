@@ -57,6 +57,47 @@ const TABLE_COLUMNS = [
   { key: "facebookFollowing", label: "Facebook Following", group: "facebook", platformId: "facebook" },
 ];
 
+const MOBILE_GROUP_LABELS = {
+  website: "Website",
+  linkedin: "LinkedIn",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  x: "X",
+};
+
+const MOBILE_SUMMARY_METRICS = {
+  all: [
+    { key: "totalTraffic", label: "Total Traffic" },
+    { key: "totalEngagements", label: "Total Engagement" },
+  ],
+  website: [
+    { key: "websitePageViews", label: "Website PV" },
+    { key: "websiteUsers", label: "Website Users" },
+  ],
+  linkedin: [
+    { key: "linkedinVisits", label: "LinkedIn Visits" },
+    { key: "linkedinEngagements", label: "LinkedIn Engagements" },
+  ],
+  instagram: [
+    { key: "instagramVisits", label: "Instagram Reach" },
+    { key: "instagramEngagements", label: "Instagram Engagements" },
+  ],
+  facebook: [
+    { key: "facebookVisits", label: "Facebook Visits" },
+    { key: "facebookEngagements", label: "Facebook Engagements" },
+  ],
+  x: [
+    { key: "xVisits", label: "X Visits" },
+    { key: "xEngagements", label: "X Engagements" },
+  ],
+};
+
+const MOBILE_ROW_TYPE_LABELS = {
+  week: "Weekly",
+  month: "Monthly Summary",
+  year: "Yearly Summary",
+};
+
 const CHART_BRAND_COLORS = {
   website: "#1A5C38",
   facebook: "#1877F2",
@@ -273,6 +314,82 @@ function ChartCard({ title, description, children, wide = false }) {
 
 function ChartEmptyState({ message }) {
   return <div className="chart-card__empty">{message}</div>;
+}
+
+function MobileReportCard({ row, visibleColumns, statusById, platformFocusId, index }) {
+  const summaryMetrics = MOBILE_SUMMARY_METRICS[platformFocusId] || MOBILE_SUMMARY_METRICS.all;
+  const groupedColumns = visibleColumns.reduce((groups, column) => {
+    if (column.key === "dateLabel" || column.group === "totals") {
+      return groups;
+    }
+
+    if (!groups[column.group]) {
+      groups[column.group] = [];
+    }
+
+    groups[column.group].push(column);
+    return groups;
+  }, {});
+  const groupOrder = ["website", "linkedin", "instagram", "facebook", "x"].filter((group) => groupedColumns[group]?.length);
+
+  return (
+    <details className={`mobile-report-card mobile-report-card--${row.rowType}`} open={index === 0}>
+      <summary className="mobile-report-card__summary">
+        <div className="mobile-report-card__summary-head">
+          <div>
+            <span className="mobile-report-card__type">{MOBILE_ROW_TYPE_LABELS[row.rowType] || "Reporting Row"}</span>
+            <strong className="mobile-report-card__date">{row.dateLabel}</strong>
+          </div>
+          <span className="mobile-report-card__toggle" aria-hidden="true">
+            View
+          </span>
+        </div>
+
+        <div className="mobile-report-card__stats">
+          {summaryMetrics.map((metric) => {
+            const metricValue = row[metric.key];
+            const isTotalMetric = metric.key === "totalTraffic" || metric.key === "totalEngagements";
+            const display = isTotalMetric
+              ? { label: formatNumber(metricValue), placeholder: false }
+              : getPlatformCellDisplay(
+                  statusById,
+                  TABLE_COLUMNS.find((column) => column.key === metric.key),
+                  metricValue,
+                );
+
+            return (
+              <div key={`${row.id}-${metric.key}`} className="mobile-report-stat">
+                <span>{metric.label}</span>
+                <strong className={display.placeholder ? "mobile-report-stat__placeholder" : ""}>{display.label}</strong>
+              </div>
+            );
+          })}
+        </div>
+      </summary>
+
+      <div className="mobile-report-card__body">
+        {groupOrder.map((group) => (
+          <section key={`${row.id}-${group}`} className="mobile-report-group">
+            <h3>{MOBILE_GROUP_LABELS[group]}</h3>
+            <div className="mobile-report-group__grid">
+              {groupedColumns[group].map((column) => {
+                const display = getPlatformCellDisplay(statusById, column, row[column.key]);
+
+                return (
+                  <div key={`${row.id}-${column.key}`} className="mobile-report-metric">
+                    <span>{column.label}</span>
+                    <strong className={display.placeholder ? "mobile-report-stat__placeholder" : ""}>
+                      {display.label}
+                    </strong>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    </details>
+  );
 }
 
 function EmptyState({ title, description }) {
@@ -523,6 +640,34 @@ export default function App() {
   const [refreshState, setRefreshState] = useState("idle");
   const [refreshMessage, setRefreshMessage] = useState("");
   const [warnings, setWarnings] = useState([]);
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+
+    return window.matchMedia("(max-width: 720px)").matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return undefined;
+    }
+
+    const mediaQuery = window.matchMedia("(max-width: 720px)");
+    const updateMatch = (event) => {
+      setIsMobile(event.matches);
+    };
+
+    setIsMobile(mediaQuery.matches);
+
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", updateMatch);
+      return () => mediaQuery.removeEventListener("change", updateMatch);
+    }
+
+    mediaQuery.addListener(updateMatch);
+    return () => mediaQuery.removeListener(updateMatch);
+  }, []);
 
   function updateFilter(key, value) {
     setFilters((current) => {
@@ -682,6 +827,14 @@ export default function App() {
   const engagementRateData = buildEngagementRateData(trendRows, filters.platform);
   const canShowInstagramChart = filters.platform === "all" || filters.platform === "instagram";
   const canShowWebsiteChart = filters.platform === "all" || filters.platform === "website";
+  const chartHeights = {
+    wide: isMobile ? 248 : 320,
+    standard: isMobile ? 232 : 300,
+  };
+  const donutRadii = {
+    inner: isMobile ? 52 : 68,
+    outer: isMobile ? 86 : 108,
+  };
   const lastUpdated = formatDateTime(status.lastSuccessfulSync);
   const detailStartDate =
     filters.dateRange === "custom" ? filters.customStart : activePayload?.meta?.startDate || filters.customStart;
@@ -768,7 +921,7 @@ export default function App() {
             description={`${trafficTrendConfig.description} ${rangeLabel}.`}
           >
             {trafficTrendData.length ? (
-              <ResponsiveContainer width="100%" height={320}>
+              <ResponsiveContainer width="100%" height={chartHeights.wide}>
                 <LineChart data={trafficTrendData} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
                   <XAxis
@@ -813,7 +966,7 @@ export default function App() {
               description={`Traffic mix across ${rangeLabel.toLowerCase()} in the current ${getIntervalLabel(filters.granularity)} view.`}
             >
               {trendRows.length ? (
-                <ResponsiveContainer width="100%" height={300}>
+                <ResponsiveContainer width="100%" height={chartHeights.standard}>
                   <BarChart data={trendRows} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
                     <XAxis
@@ -835,7 +988,7 @@ export default function App() {
                       formatter={(value, name) => [formatNumber(value), name]}
                       labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
                     />
-                    <Legend verticalAlign="top" height={36} />
+                    <Legend verticalAlign={isMobile ? "bottom" : "top"} height={isMobile ? 52 : 36} />
                     {trafficChartSeries.map((series) => (
                       <Bar
                         key={series.id}
@@ -858,14 +1011,14 @@ export default function App() {
               description="All-time share of traffic by platform."
             >
               {trafficBreakdownData.length ? (
-                <ResponsiveContainer width="100%" height={300}>
+                <ResponsiveContainer width="100%" height={chartHeights.standard}>
                   <PieChart>
                     <Pie
                       data={trafficBreakdownData}
                       dataKey="value"
                       nameKey="name"
-                      innerRadius={68}
-                      outerRadius={108}
+                      innerRadius={donutRadii.inner}
+                      outerRadius={donutRadii.outer}
                       paddingAngle={2}
                     >
                       {trafficBreakdownData.map((entry) => (
@@ -898,7 +1051,7 @@ export default function App() {
               description="Engagements divided by visits for channels with engagement data."
             >
               {engagementRateData.length ? (
-                <ResponsiveContainer width="100%" height={300}>
+                <ResponsiveContainer width="100%" height={chartHeights.standard}>
                   <BarChart data={engagementRateData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
                     <XAxis dataKey="name" tickLine={false} axisLine={false} stroke="#4F6279" />
@@ -931,7 +1084,7 @@ export default function App() {
               description={`Instagram performance trend for ${rangeLabel.toLowerCase()}.`}
             >
               {canShowInstagramChart && trendRows.length ? (
-                <ResponsiveContainer width="100%" height={300}>
+                <ResponsiveContainer width="100%" height={chartHeights.standard}>
                   <LineChart data={trendRows} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
                     <XAxis
@@ -953,7 +1106,7 @@ export default function App() {
                       formatter={(value, name) => [formatNumber(value), name]}
                       labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
                     />
-                    <Legend verticalAlign="top" height={36} />
+                    <Legend verticalAlign={isMobile ? "bottom" : "top"} height={isMobile ? 52 : 36} />
                     <Line
                       type="monotone"
                       dataKey="instagramVisits"
@@ -984,7 +1137,7 @@ export default function App() {
               description={`Website traffic and users for ${rangeLabel.toLowerCase()}.`}
             >
               {canShowWebsiteChart && trendRows.length ? (
-                <ResponsiveContainer width="100%" height={300}>
+                <ResponsiveContainer width="100%" height={chartHeights.standard}>
                   <LineChart data={trendRows} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(11, 35, 65, 0.08)" />
                     <XAxis
@@ -1006,7 +1159,7 @@ export default function App() {
                       formatter={(value, name) => [formatNumber(value), name]}
                       labelFormatter={(_value, payload) => payload?.[0]?.payload?.periodLabel || rangeLabel}
                     />
-                    <Legend verticalAlign="top" height={36} />
+                    <Legend verticalAlign={isMobile ? "bottom" : "top"} height={isMobile ? 52 : 36} />
                     <Line
                       type="monotone"
                       dataKey="websitePageViews"
@@ -1052,28 +1205,26 @@ export default function App() {
               description="Try another date range or update the dashboard."
             />
           ) : (
-            <div className="table-wrap">
-              <table className="report-table">
-                <thead>
-                  <tr>
-                    {visibleColumns.map((column) => {
-                      const className = [
-                        column.sticky ? "report-table__sticky" : "",
-                        column.key !== "dateLabel" ? "report-table__metric" : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ");
-                      return (
-                        <th key={column.key} className={className}>
-                          {column.label}
-                        </th>
-                      );
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {tableRows.map((row) => (
-                    <tr key={row.id} className={`report-table__row report-table__row--${row.rowType}`}>
+            <>
+              <div className="report-mobile-hint">Tap a reporting period to view the full breakdown for that row.</div>
+
+              <div className="mobile-report-list">
+                {tableRows.map((row, index) => (
+                  <MobileReportCard
+                    key={row.id}
+                    row={row}
+                    visibleColumns={visibleColumns}
+                    statusById={statusById}
+                    platformFocusId={filters.platform}
+                    index={index}
+                  />
+                ))}
+              </div>
+
+              <div className="table-wrap report-table-desktop">
+                <table className="report-table">
+                  <thead>
+                    <tr>
                       {visibleColumns.map((column) => {
                         const className = [
                           column.sticky ? "report-table__sticky" : "",
@@ -1081,31 +1232,50 @@ export default function App() {
                         ]
                           .filter(Boolean)
                           .join(" ");
-                        if (column.key === "dateLabel") {
-                          return (
-                            <td key={`${row.id}-${column.key}`} className={className}>
-                              {row.dateLabel}
-                            </td>
-                          );
-                        }
-
-                        const cellDisplay = getPlatformCellDisplay(statusById, column, row[column.key]);
-
                         return (
-                          <td key={`${row.id}-${column.key}`} className={className}>
-                            {cellDisplay.placeholder ? (
-                              <span className="report-table__placeholder">{cellDisplay.label}</span>
-                            ) : (
-                              cellDisplay.label
-                            )}
-                          </td>
+                          <th key={column.key} className={className}>
+                            {column.label}
+                          </th>
                         );
                       })}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {tableRows.map((row) => (
+                      <tr key={row.id} className={`report-table__row report-table__row--${row.rowType}`}>
+                        {visibleColumns.map((column) => {
+                          const className = [
+                            column.sticky ? "report-table__sticky" : "",
+                            column.key !== "dateLabel" ? "report-table__metric" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ");
+                          if (column.key === "dateLabel") {
+                            return (
+                              <td key={`${row.id}-${column.key}`} className={className}>
+                                {row.dateLabel}
+                              </td>
+                            );
+                          }
+
+                          const cellDisplay = getPlatformCellDisplay(statusById, column, row[column.key]);
+
+                          return (
+                            <td key={`${row.id}-${column.key}`} className={className}>
+                              {cellDisplay.placeholder ? (
+                                <span className="report-table__placeholder">{cellDisplay.label}</span>
+                              ) : (
+                                cellDisplay.label
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </section>
 
