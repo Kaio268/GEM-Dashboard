@@ -21,6 +21,8 @@ export const PLATFORM_OPTIONS = [
   { id: "x", label: "X" },
 ];
 
+const DATE_INPUT_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
 export const DASHBOARD_TABS = [
   { id: "overview", label: "Overview" },
   { id: "website", label: "Website Analytics" },
@@ -231,6 +233,110 @@ export function formatLocalDateInput(value) {
   return `${year}-${month}-${day}`;
 }
 
+function isDateInputValue(value) {
+  return typeof value === "string" && DATE_INPUT_PATTERN.test(value);
+}
+
+function addDaysToDateInput(value, days) {
+  const date = toDate(value);
+
+  if (!date || Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function normalizeAvailableDataRange(range = {}) {
+  const startDate = isDateInputValue(range?.startDate) ? range.startDate : null;
+  const endDate = isDateInputValue(range?.endDate) ? range.endDate : null;
+
+  if (startDate && endDate && startDate > endDate) {
+    return {
+      startDate: null,
+      endDate: null,
+    };
+  }
+
+  return {
+    startDate,
+    endDate,
+  };
+}
+
+export function getDashboardAvailableDataRange(dashboards = {}) {
+  const payloads = Object.values(dashboards);
+
+  for (const payload of payloads) {
+    const range = normalizeAvailableDataRange(
+      payload?.meta?.availableDataRange || payload?.status?.availableDataRange,
+    );
+
+    if (range.startDate || range.endDate) {
+      return range;
+    }
+
+    const syncRange = normalizeAvailableDataRange(payload?.status?.lastSyncSummary);
+
+    if (syncRange.startDate || syncRange.endDate) {
+      return syncRange;
+    }
+  }
+
+  return {
+    startDate: null,
+    endDate: null,
+  };
+}
+
+export function clampDateToAvailableRange(value, availableDataRange = {}) {
+  if (!isDateInputValue(value)) {
+    return value;
+  }
+
+  const { startDate, endDate } = normalizeAvailableDataRange(availableDataRange);
+
+  if (startDate && value < startDate) {
+    return startDate;
+  }
+
+  if (endDate && value > endDate) {
+    return endDate;
+  }
+
+  return value;
+}
+
+export function clampFiltersToAvailableRange(filters, availableDataRange = {}) {
+  const customStart = clampDateToAvailableRange(filters.customStart, availableDataRange);
+  const customEnd = clampDateToAvailableRange(filters.customEnd, availableDataRange);
+
+  if (customStart === filters.customStart && customEnd === filters.customEnd) {
+    return filters;
+  }
+
+  return {
+    ...filters,
+    customStart,
+    customEnd,
+  };
+}
+
+function clampDateRangeToAvailableRange(startDate, endDate, availableDataRange = {}) {
+  const nextEndDate = clampDateToAvailableRange(endDate, availableDataRange);
+  let nextStartDate = clampDateToAvailableRange(startDate, availableDataRange);
+
+  if (nextStartDate && nextEndDate && nextStartDate > nextEndDate) {
+    nextStartDate = nextEndDate;
+  }
+
+  return {
+    startDate: nextStartDate,
+    endDate: nextEndDate,
+  };
+}
+
 export function getTodayDateString() {
   return formatLocalDateInput(new Date());
 }
@@ -239,35 +345,36 @@ export function getMonthStartDateString(reference = new Date()) {
   return formatLocalDateInput(new Date(reference.getFullYear(), reference.getMonth(), 1));
 }
 
-export function getDateRangeRequest(filters) {
+export function getDateRangeRequest(filters, availableDataRange = {}) {
   if (filters.dateRange === "allTime") {
     return { allTime: true };
   }
 
+  const { endDate } = normalizeAvailableDataRange(availableDataRange);
+  const requestEndDate = endDate || getTodayDateString();
+
   if (filters.dateRange === "last7") {
-    return { days: 7 };
+    return clampDateRangeToAvailableRange(addDaysToDateInput(requestEndDate, -6), requestEndDate, availableDataRange);
   }
 
   if (filters.dateRange === "last30") {
-    return { days: 30 };
+    return clampDateRangeToAvailableRange(addDaysToDateInput(requestEndDate, -29), requestEndDate, availableDataRange);
   }
 
   if (filters.dateRange === "monthToDate") {
-    return {
-      startDate: getMonthStartDateString(),
-      endDate: getTodayDateString(),
-    };
+    return clampDateRangeToAvailableRange(
+      getMonthStartDateString(toDate(requestEndDate)),
+      requestEndDate,
+      availableDataRange,
+    );
   }
 
-  return {
-    startDate: filters.customStart,
-    endDate: filters.customEnd,
-  };
+  return clampDateRangeToAvailableRange(filters.customStart, filters.customEnd, availableDataRange);
 }
 
-export function buildDashboardQuery(filters, interval) {
+export function buildDashboardQuery(filters, interval, availableDataRange = {}) {
   const params = new URLSearchParams({ interval });
-  const request = getDateRangeRequest(filters);
+  const request = getDateRangeRequest(filters, availableDataRange);
 
   if (request.allTime) {
     params.set("allTime", "1");
@@ -546,10 +653,24 @@ export function getVisibleTableGroups(platformFilter) {
   return ["date", platformFilter];
 }
 
-export function isCustomRangeValid(filters) {
+export function isCustomRangeValid(filters, availableDataRange = {}) {
   if (filters.dateRange !== "custom") {
     return true;
   }
 
-  return Boolean(filters.customStart && filters.customEnd && filters.customStart <= filters.customEnd);
+  if (!filters.customStart || !filters.customEnd || filters.customStart > filters.customEnd) {
+    return false;
+  }
+
+  const { startDate, endDate } = normalizeAvailableDataRange(availableDataRange);
+
+  if (startDate && filters.customStart < startDate) {
+    return false;
+  }
+
+  if (endDate && filters.customEnd > endDate) {
+    return false;
+  }
+
+  return true;
 }

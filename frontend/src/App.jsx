@@ -18,12 +18,16 @@ import {
 import {
   buildDashboardQuery,
   buildTableRows,
+  clampDateToAvailableRange,
+  clampFiltersToAvailableRange,
   DATE_RANGE_OPTIONS,
   decorateTrendRows,
   formatDateTime,
+  formatLongDate,
   formatNumber,
   formatPercentChange,
   formatShortDate,
+  getDashboardAvailableDataRange,
   getVisibleTableGroups,
   getMonthStartDateString,
   getRangeLabel,
@@ -427,7 +431,7 @@ function CalendarIcon() {
   );
 }
 
-function DatePickerField({ id, label, name, value, disabled, onChange }) {
+function DatePickerField({ id, label, name, value, min, max, disabled, onChange }) {
   const inputRef = useRef(null);
   const labelId = `${id}-label`;
   const valueId = `${id}-value`;
@@ -456,6 +460,19 @@ function DatePickerField({ id, label, name, value, disabled, onChange }) {
     input.focus();
   }
 
+  function handleDateChange(event) {
+    const nextValue = clampDateToAvailableRange(event.target.value, {
+      startDate: min,
+      endDate: max,
+    });
+
+    if (nextValue !== event.target.value) {
+      event.target.value = nextValue;
+    }
+
+    onChange(nextValue);
+  }
+
   return (
     <div className="field field--date">
       <span id={labelId}>{label}</span>
@@ -478,6 +495,8 @@ function DatePickerField({ id, label, name, value, disabled, onChange }) {
         type="date"
         name={name}
         value={value}
+        min={min || undefined}
+        max={max || undefined}
         autoComplete="off"
         data-lpignore="true"
         data-1p-ignore="true"
@@ -485,7 +504,8 @@ function DatePickerField({ id, label, name, value, disabled, onChange }) {
         inputMode="none"
         disabled={disabled}
         tabIndex={-1}
-        onChange={(event) => onChange(event.target.value)}
+        onInput={handleDateChange}
+        onChange={handleDateChange}
       />
     </div>
   );
@@ -545,8 +565,8 @@ function getTableDescription(filters) {
   return "Showing yearly summaries for the selected time period. Instagram Reach shows how many accounts saw your content, not profile visits.";
 }
 
-function fetchDashboard(filters, interval) {
-  const query = buildDashboardQuery(filters, interval);
+function fetchDashboard(filters, interval, availableDataRange) {
+  const query = buildDashboardQuery(filters, interval, availableDataRange);
 
   return fetch(`/api/dashboard?${query}`).then(async (response) => {
     if (!response.ok) {
@@ -647,6 +667,7 @@ export default function App() {
 
     return window.matchMedia("(max-width: 720px)").matches;
   });
+  const availableDataRange = getDashboardAvailableDataRange(dashboards);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -671,22 +692,28 @@ export default function App() {
 
   function updateFilter(key, value) {
     setFilters((current) => {
+      const nextValue =
+        key === "customStart" || key === "customEnd"
+          ? clampDateToAvailableRange(value, availableDataRange)
+          : value;
       const next = {
         ...current,
-        [key]: value,
+        [key]: nextValue,
       };
 
       if ((key === "customStart" || key === "customEnd") && current.dateRange !== "custom") {
         next.dateRange = "custom";
       }
 
-      return next;
+      return clampFiltersToAvailableRange(next, availableDataRange);
     });
   }
 
   async function loadDashboards() {
-    if (!isCustomRangeValid(filters)) {
-      setWarnings(["Please choose a valid start date and end date."]);
+    const requestFilters = clampFiltersToAvailableRange(filters, availableDataRange);
+
+    if (!isCustomRangeValid(requestFilters, availableDataRange)) {
+      setWarnings(["Please choose dates within the available analytics data range."]);
       setLoading(false);
       return;
     }
@@ -696,7 +723,7 @@ export default function App() {
 
     const intervals = ["week", "month", "year"];
     const results = await Promise.allSettled([
-      ...intervals.map((interval) => fetchDashboard(filters, interval)),
+      ...intervals.map((interval) => fetchDashboard(requestFilters, interval, availableDataRange)),
       fetchAllTimePlatforms(),
     ]);
     const nextDashboards = {};
@@ -742,7 +769,15 @@ export default function App() {
       setError(requestError.message);
       setLoading(false);
     });
-  }, [filters.dateRange, filters.customStart, filters.customEnd]);
+  }, [filters.dateRange, filters.customStart, filters.customEnd, availableDataRange.startDate, availableDataRange.endDate]);
+
+  useEffect(() => {
+    if (!availableDataRange.startDate && !availableDataRange.endDate) {
+      return;
+    }
+
+    setFilters((current) => clampFiltersToAvailableRange(current, availableDataRange));
+  }, [availableDataRange.startDate, availableDataRange.endDate]);
 
   async function handleRefresh() {
     setRefreshState("running");
@@ -836,10 +871,16 @@ export default function App() {
     outer: isMobile ? 86 : 108,
   };
   const lastUpdated = formatDateTime(status.lastSuccessfulSync);
-  const detailStartDate =
+  const rawDetailStartDate =
     filters.dateRange === "custom" ? filters.customStart : activePayload?.meta?.startDate || filters.customStart;
-  const detailEndDate =
+  const rawDetailEndDate =
     filters.dateRange === "custom" ? filters.customEnd : activePayload?.meta?.endDate || filters.customEnd;
+  const detailStartDate = clampDateToAvailableRange(rawDetailStartDate, availableDataRange) || "";
+  const detailEndDate = clampDateToAvailableRange(rawDetailEndDate, availableDataRange) || "";
+  const availableDataMessage =
+    availableDataRange.startDate && availableDataRange.endDate
+      ? `Available data: ${formatLongDate(availableDataRange.startDate)} to ${formatLongDate(availableDataRange.endDate)}.`
+      : "";
   const platformFocusLabel = PLATFORM_OPTIONS.find((option) => option.id === filters.platform)?.label || "All Platforms";
 
   return (
@@ -887,8 +928,10 @@ export default function App() {
           <div className="inline-message inline-message--neutral">Updating the dashboard for your selected dates.</div>
         )}
 
-        {filters.dateRange === "custom" && !isCustomRangeValid(filters) && (
-          <div className="inline-message inline-message--warning">Please choose a valid start date and end date.</div>
+        {filters.dateRange === "custom" && !isCustomRangeValid(filters, availableDataRange) && (
+          <div className="inline-message inline-message--warning">
+            Please choose dates within the available analytics data range.
+          </div>
         )}
 
         {refreshMessage && (
@@ -1308,6 +1351,8 @@ export default function App() {
               label="Start Date"
               name="report-start-date"
               value={detailStartDate}
+              min={availableDataRange.startDate}
+              max={availableDataRange.endDate}
               disabled={filters.dateRange !== "custom"}
               onChange={(value) => updateFilter("customStart", value)}
             />
@@ -1316,6 +1361,8 @@ export default function App() {
               label="End Date"
               name="report-end-date"
               value={detailEndDate}
+              min={availableDataRange.startDate}
+              max={availableDataRange.endDate}
               disabled={filters.dateRange !== "custom"}
               onChange={(value) => updateFilter("customEnd", value)}
             />
@@ -1334,6 +1381,8 @@ export default function App() {
               options={PLATFORM_OPTIONS}
             />
           </div>
+
+          {availableDataMessage && <p className="detail-note">{availableDataMessage}</p>}
 
           <p className="detail-note">
             Channels that are not available yet will appear as <strong>--</strong>. Choose a platform above to narrow

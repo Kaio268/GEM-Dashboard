@@ -49,6 +49,33 @@ function getRangeFromRecords(records = []) {
   };
 }
 
+function hasSuccessfulSync(summary) {
+  return Boolean(
+    summary &&
+      isDateString(summary.startDate) &&
+      isDateString(summary.endDate) &&
+      Array.isArray(summary.successes) &&
+      summary.successes.length > 0,
+  );
+}
+
+function getLatestSuccessfulSyncSummary(store = {}) {
+  const summaries = [store.meta?.lastSyncSummary, ...(store.syncHistory || [])];
+  return summaries.find(hasSuccessfulSync) || null;
+}
+
+function getAvailableDataRange(store = {}) {
+  const latestSuccessfulSync = getLatestSuccessfulSyncSummary(store);
+  const dailyRange = getRangeFromRecords(
+    (store.records || []).filter((record) => record.recordType === "daily_metric"),
+  );
+
+  return {
+    startDate: latestSuccessfulSync?.startDate || dailyRange.startDate || null,
+    endDate: latestSuccessfulSync?.endDate || dailyRange.endDate || null,
+  };
+}
+
 function resolveDateRange(query = {}) {
   if (isTruthy(query.allTime)) {
     return {
@@ -342,6 +369,7 @@ function buildStatus(store) {
     reportingTimeZone: getReportingTimeZone(),
     syncWindowDays: store.meta.syncWindowDays,
     lastSyncSummary: store.meta.lastSyncSummary,
+    availableDataRange: getAvailableDataRange(store),
     platforms: Object.values(store.platformStates),
     schedule: {
       cron: process.env.SYNC_CRON || "0 */6 * * *",
@@ -353,6 +381,7 @@ function buildStatus(store) {
 function buildDashboardPayload(store, options = {}) {
   const filteredRecords = getFilteredRecords(store, options);
   const filteredRange = getRangeFromRecords(filteredRecords);
+  const availableDataRange = getAvailableDataRange(store);
   const timeseries = aggregateTimeseries(store, options);
   const platforms = buildPlatformSummaries(store, options);
   const summary = buildSummary(store, options);
@@ -377,6 +406,7 @@ function buildDashboardPayload(store, options = {}) {
       hasData: timeseries.length > 0,
       reportingTimeZone: getReportingTimeZone(),
       syncWindowDays: store.meta.syncWindowDays,
+      availableDataRange,
     },
     summary,
     timeseries,
